@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#172b4d">
+  <title>Locatiebewijs indienen</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#f3f5f8;color:#172b4d;font-family:Arial,Helvetica,sans-serif;min-height:100vh}
+    .wrap{width:min(100% - 28px,520px);margin:0 auto;padding:28px 0 42px}
+    .card{background:#fff;border-radius:18px;padding:24px;box-shadow:0 8px 30px rgba(20,35,60,.08)}
+    .brand{font-size:13px;font-weight:700;letter-spacing:.12em;color:#53708f;text-transform:uppercase}
+    h1{font-size:27px;line-height:1.15;margin:10px 0 8px}
+    .intro{color:#5e6b7b;line-height:1.5;margin:0 0 24px;font-size:15px}
+    label{display:block;font-size:14px;font-weight:700;margin:17px 0 7px}
+    input[type=text],input[type=email]{width:100%;padding:14px 13px;border:1px solid #cbd3dd;border-radius:10px;font-size:16px;background:#fff;color:#172b4d}
+    input:focus{outline:3px solid rgba(43,111,190,.16);border-color:#2b6fbe}
+    .camera-box{overflow:hidden;border-radius:12px;background:#101820;margin-top:8px;aspect-ratio:4/3;display:flex;align-items:center;justify-content:center}
+    video,.preview{width:100%;height:100%;object-fit:cover;display:block}
+    .preview{display:none}
+    .placeholder{color:#dce5ef;text-align:center;padding:20px;font-size:14px;line-height:1.5}
+    .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+    button{border:0;border-radius:10px;padding:14px 12px;font-size:15px;font-weight:700;cursor:pointer;min-height:48px}
+    button:disabled{opacity:.5;cursor:not-allowed}
+    .primary{background:#1756a9;color:#fff}.secondary{background:#e8eef5;color:#203b5e}
+    .submit{width:100%;margin-top:22px;background:#172b4d;color:#fff}
+    .hint{color:#687789;font-size:12px;line-height:1.5;margin:9px 0 0}
+    .status{display:none;padding:13px;border-radius:10px;margin-top:16px;font-size:14px;line-height:1.45}
+    .error{display:block;background:#fff0ef;color:#a12c25}.success{display:block;background:#eaf7ee;color:#176333}
+    .smallprint{color:#7a8796;font-size:11px;line-height:1.45;margin-top:18px}
+  </style>
+</head>
+<body>
+<main class="wrap"><section class="card">
+  <div class="brand">Locatiebewijs</div>
+  <h1>Bewijs je aanwezigheid</h1>
+  <p class="intro">Vul je gegevens in en maak ter plaatse een foto van de locatie met de camera van je telefoon.</p>
+  <form id="form">
+    <label for="firstName">Voornaam *</label><input id="firstName" type="text" autocomplete="given-name" maxlength="80" required>
+    <label for="lastName">Achternaam *</label><input id="lastName" type="text" autocomplete="family-name" maxlength="80" required>
+    <label for="email">School e-mailadres *</label><input id="email" type="email" autocomplete="email" placeholder="naam@school.be" maxlength="160" required>
+    <label>Foto van de locatie *</label>
+    <div class="camera-box">
+      <div class="placeholder" id="placeholder">Je camera verschijnt hier.<br>Druk op ‘Camera openen’ om te beginnen.</div>
+      <video id="video" playsinline autoplay muted style="display:none"></video>
+      <img id="preview" class="preview" alt="Voorbeeld van gemaakte locatie-foto">
+    </div>
+    <div class="actions">
+      <button type="button" class="secondary" id="startBtn">Camera openen</button>
+      <button type="button" class="primary" id="captureBtn" disabled>Maak foto</button>
+    </div>
+    <div class="actions"><button type="button" class="secondary" id="retakeBtn" disabled>Opnieuw maken</button><span></span></div>
+    <p class="hint">De foto wordt vanuit de live camera gemaakt. Er is geen galerij- of bestandsuploadknop.</p>
+    <button type="submit" class="submit" id="submitBtn" disabled>Verstuur bewijs</button>
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+  </form>
+  <p class="smallprint">Je gegevens en foto worden opgeslagen voor de controle van je aanwezigheid. Maak alleen een foto van de locatie en zorg dat er geen onnodige persoonsgegevens van anderen zichtbaar zijn.</p>
+</section></main>
+<iframe name="submitFrame" id="submitFrame" title="Inzending verzenden" style="display:none"></iframe>
+<form id="transport" method="POST" target="submitFrame" style="display:none">
+  <input type="hidden" name="payload" id="payload">
+</form>
+<script>
+  const BACKEND_URL = "https://script.google.com/macros/s/AKfycbxpX9t8wZIa5Z4rJpcRnVh2C9ldZFfqN58Vn98dP8Qr1oR-t08P4mLOiCAoIPNDt8GC6A/exec";
+  const video=document.getElementById('video'), preview=document.getElementById('preview');
+  const placeholder=document.getElementById('placeholder'), startBtn=document.getElementById('startBtn');
+  const captureBtn=document.getElementById('captureBtn'), retakeBtn=document.getElementById('retakeBtn');
+  const submitBtn=document.getElementById('submitBtn'), statusBox=document.getElementById('status');
+  const submitFrame=document.getElementById('submitFrame');
+  let stream=null, photoData=null, pendingToken=null, responseTimer=null;
+
+  function status(msg,type){statusBox.textContent=msg;statusBox.className='status '+type}
+  function clearStatus(){statusBox.textContent='';statusBox.className='status'}
+  function stopCamera(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}video.srcObject=null}
+
+  startBtn.addEventListener('click',async()=>{
+    clearStatus();
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+      status('Je browser ondersteunt geen directe cameratoegang. Open deze beveiligde website in Safari of Chrome.','error');return;
+    }
+    try{
+      stopCamera();
+      stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1600},height:{ideal:1200}}});
+      video.srcObject=stream;placeholder.style.display='none';preview.style.display='none';video.style.display='block';
+      await video.play();captureBtn.disabled=false;startBtn.textContent='Camera opnieuw openen';
+    }catch(e){status('Geen toegang tot de camera. Controleer de cameratoestemming voor deze website in Safari en probeer opnieuw.','error')}
+  });
+
+  captureBtn.addEventListener('click',()=>{
+    if(!stream||!video.videoWidth)return;
+    const c=document.createElement('canvas'),scale=Math.min(1,1400/video.videoWidth);
+    c.width=Math.round(video.videoWidth*scale);c.height=Math.round(video.videoHeight*scale);
+    c.getContext('2d').drawImage(video,0,0,c.width,c.height);
+    photoData=c.toDataURL('image/jpeg',.72);preview.src=photoData;preview.style.display='block';
+    video.style.display='none';stopCamera();captureBtn.disabled=true;retakeBtn.disabled=false;submitBtn.disabled=false;clearStatus();
+  });
+
+  retakeBtn.addEventListener('click',()=>{photoData=null;preview.removeAttribute('src');preview.style.display='none';placeholder.style.display='block';retakeBtn.disabled=true;submitBtn.disabled=true;startBtn.click()});
+
+  document.getElementById('form').addEventListener('submit',e=>{
+    e.preventDefault();clearStatus();
+    const firstName=document.getElementById('firstName').value.trim();
+    const lastName=document.getElementById('lastName').value.trim();
+    const email=document.getElementById('email').value.trim();
+    if(!firstName||!lastName||!email){status('Vul alle gegevens in.','error');return}
+    if(!photoData){status('Maak eerst een foto met de camera.','error');return}
+    pendingToken=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random()).replace(/[^a-zA-Z0-9_-]/g,'');
+    const payload={firstName,lastName,email,imageData:photoData,requestToken:pendingToken};
+    const transport=document.getElementById('transport');transport.action=BACKEND_URL;
+    document.getElementById('payload').value=JSON.stringify(payload);
+    submitBtn.disabled=true;submitBtn.textContent='Bezig met verzenden…';
+    transport.submit();
+    clearTimeout(responseTimer);
+    responseTimer=setTimeout(()=>{
+      if(pendingToken){
+        status('De server reageert nog niet. Controleer straks of de inzending in Google Sheets staat voordat je opnieuw verzendt.','error');
+        submitBtn.disabled=false;submitBtn.textContent='Opnieuw proberen';
+      }
+    },25000);
+  });
+
+  window.addEventListener('message',e=>{
+    if(e.source!==submitFrame.contentWindow||!e.data||e.data.token!==pendingToken)return;
+    clearTimeout(responseTimer);
+    if(e.data.type==='LOCATION_PROOF_SAVED'){
+      stopCamera();status('Bedankt! Je locatiebewijs is succesvol verzonden.','success');
+      document.getElementById('form').reset();photoData=null;preview.removeAttribute('src');preview.style.display='none';
+      placeholder.style.display='block';captureBtn.disabled=true;retakeBtn.disabled=true;submitBtn.disabled=true;
+      submitBtn.textContent='Verstuur bewijs';startBtn.textContent='Camera openen';pendingToken=null;
+    }else if(e.data.type==='LOCATION_PROOF_ERROR'){
+      status(e.data.message||'Verzenden is niet gelukt. Probeer opnieuw.','error');
+      submitBtn.disabled=false;submitBtn.textContent='Opnieuw proberen';pendingToken=null;
+    }
+  });
+  window.addEventListener('pagehide',stopCamera);
+</script>
+</body></html>
