@@ -150,7 +150,7 @@
   });
 
   window.addEventListener('message',e=>{
-    if(e.source!==submitFrame.contentWindow||!e.data||e.data.token!==pendingToken)return;
+if(!e.data||e.data.token!==pendingToken)return;
     clearTimeout(responseTimer);
     if(e.data.type==='LOCATION_PROOF_SAVED'){
       try{localStorage.setItem(SUBMITTED_KEY,'1')}catch(err){}
