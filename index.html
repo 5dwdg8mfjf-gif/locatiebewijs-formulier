@@ -69,6 +69,30 @@
   const submitBtn=document.getElementById('submitBtn'), statusBox=document.getElementById('status');
   const submitFrame=document.getElementById('submitFrame');
   let stream=null, photoData=null, pendingToken=null, responseTimer=null;
+  const DEVICE_ID_KEY='locatiebewijs_device_id_v1';
+  const SUBMITTED_KEY='locatiebewijs_al_ingediend_v1';
+
+  function getDeviceId(){
+    let id=localStorage.getItem(DEVICE_ID_KEY);
+    if(!id){
+      id=(window.crypto&&crypto.randomUUID)?crypto.randomUUID(): 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c==='x'?r:(r&3|8)).toString(16)});
+      localStorage.setItem(DEVICE_ID_KEY,id);
+    }
+    return id;
+  }
+  function lockFormAsUsed(message){
+    stopCamera();
+    document.querySelectorAll('#form input,#form button').forEach(el=>el.disabled=true);
+    status(message,'error');
+  }
+  try{
+    getDeviceId();
+    if(localStorage.getItem(SUBMITTED_KEY)==='1'){
+      lockFormAsUsed('Dit apparaat heeft al een locatiebewijs ingediend. Je kunt dit formulier niet opnieuw gebruiken.');
+    }
+  }catch(err){
+    lockFormAsUsed('De apparaatcontrole kan niet worden opgeslagen. Gebruik geen privémodus en sta websitegegevens toe in je browser.');
+  }
 
   function status(msg,type){statusBox.textContent=msg;statusBox.className='status '+type}
   function clearStatus(){statusBox.textContent='';statusBox.className='status'}
@@ -105,8 +129,13 @@
     const email=document.getElementById('email').value.trim();
     if(!firstName||!lastName||!email){status('Vul alle gegevens in.','error');return}
     if(!photoData){status('Maak eerst een foto met de camera.','error');return}
+    if(localStorage.getItem(SUBMITTED_KEY)==='1'){
+      lockFormAsUsed('Dit apparaat heeft al een locatiebewijs ingediend.');return;
+    }
+    let deviceId;
+    try{deviceId=getDeviceId()}catch(err){status('De apparaat-ID kan niet worden opgeslagen. Schakel privémodus uit en probeer opnieuw.','error');return}
     pendingToken=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random()).replace(/[^a-zA-Z0-9_-]/g,'');
-    const payload={firstName,lastName,email,imageData:photoData,requestToken:pendingToken};
+    const payload={firstName,lastName,email,imageData:photoData,deviceId,requestToken:pendingToken};
     const transport=document.getElementById('transport');transport.action=BACKEND_URL;
     document.getElementById('payload').value=JSON.stringify(payload);
     submitBtn.disabled=true;submitBtn.textContent='Bezig met verzenden…';
@@ -124,13 +153,17 @@
     if(e.source!==submitFrame.contentWindow||!e.data||e.data.token!==pendingToken)return;
     clearTimeout(responseTimer);
     if(e.data.type==='LOCATION_PROOF_SAVED'){
-      stopCamera();status('Bedankt! Je locatiebewijs is succesvol verzonden.','success');
-      document.getElementById('form').reset();photoData=null;preview.removeAttribute('src');preview.style.display='none';
-      placeholder.style.display='block';captureBtn.disabled=true;retakeBtn.disabled=true;submitBtn.disabled=true;
-      submitBtn.textContent='Verstuur bewijs';startBtn.textContent='Camera openen';pendingToken=null;
+      try{localStorage.setItem(SUBMITTED_KEY,'1')}catch(err){}
+      pendingToken=null;
+      lockFormAsUsed(e.data.message||'Bedankt! Je locatiebewijs is succesvol verzonden. Dit apparaat is nu geblokkeerd voor nieuwe inzendingen.');
     }else if(e.data.type==='LOCATION_PROOF_ERROR'){
-      status(e.data.message||'Verzenden is niet gelukt. Probeer opnieuw.','error');
-      submitBtn.disabled=false;submitBtn.textContent='Opnieuw proberen';pendingToken=null;
+      pendingToken=null;
+      const message=e.data.message||'Verzenden is niet gelukt. Probeer opnieuw.';
+      if(message.toLowerCase().includes('apparaat')&&message.toLowerCase().includes('al')){
+        lockFormAsUsed(message);
+      }else{
+        status(message,'error');submitBtn.disabled=false;submitBtn.textContent='Opnieuw proberen';
+      }
     }
   });
   window.addEventListener('pagehide',stopCamera);
